@@ -21,7 +21,6 @@ TOKEN6 = os.environ.get("TELEGRAM_TOKEN6")
 CANAL_ID6_RAW = os.environ.get("CANAL_ID6")
 CANAL_LINK6 = os.environ.get("CANAL_LINK6")
 IMAGE_PATH6 = os.environ.get("IMAGE_PATH6", "assets/pu.jpg")
-BOT_USERNAME = "looIaBot"  # Nom de ton bot
 
 missing_config = [
     name
@@ -86,16 +85,17 @@ async def show_main_menu(user_id, bot):
         logging.error(f"❌ Erreur envoi message principal à {user_id}: {e}")
 
 # --- Fonction d'envoi du premier message (welcome) ---
-async def send_welcome(user_id, bot):
+async def send_welcome(user_id, context):
     # Bouton qui ouvre directement le bot avec start
+    bot_username = context.application.bot_data["bot_username"]
     keyboard = [[InlineKeyboardButton(
         "✅ OUI, JE SUIS MAJEUR",
-        url=f"https://t.me/{BOT_USERNAME}?start=confirm"
+        url=f"https://t.me/{bot_username}?start=confirm"
     )]]
     reply_markup = InlineKeyboardMarkup(keyboard)
     try:
         with open(IMAGE_PATH6, "rb") as photo:
-            await bot.send_photo(
+            await context.bot.send_photo(
                 chat_id=user_id,
                 photo=photo,
                 caption=WELCOME_MESSAGE,
@@ -108,10 +108,11 @@ async def send_welcome(user_id, bot):
 # --- /start ---
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
-    logging.info(f"/start reçu de {user_id}")
+    logging.info("/start reçu de %s avec args=%s", user_id, context.args)
 
     # Vérifie si le paramètre start=confirm a été passé
     if context.args == ["confirm"]:
+        logging.info("Confirmation reçue de %s; envoi du message puis approbation", user_id)
         await show_main_menu(user_id, context.bot)
         try:
             await context.bot.approve_chat_join_request(chat_id=CANAL_ID6, user_id=user_id)
@@ -119,16 +120,27 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         except Exception as e:
             logging.warning(f"⚠ Impossible d'approuver {user_id}: {e}")
     else:
-        await send_welcome(user_id, context.bot)
+        await send_welcome(user_id, context)
 
 # --- Demande de rejoindre le canal ---
 async def on_join_request(update: Update, context: ContextTypes.DEFAULT_TYPE):
     join_request = update.chat_join_request
-    logging.info(f"📨 Requête join reçue de {join_request.from_user.id}")
-    await send_welcome(join_request.user_chat_id, context.bot)
+    logging.info(
+        "📨 Requête join reçue de %s; envoi du message au chat temporaire autorisé",
+        join_request.from_user.id,
+    )
+    await send_welcome(join_request.user_chat_id, context)
+
+
+async def post_init(application):
+    bot_info = await application.bot.get_me()
+    if not bot_info.username:
+        raise RuntimeError("Le bot Telegram n'a pas de nom d'utilisateur public.")
+    application.bot_data["bot_username"] = bot_info.username
+    logging.info("Bot Telegram authentifié : @%s", bot_info.username)
 
 # === CONFIGURATION DU BOT ===
-app_bot = ApplicationBuilder().token(TOKEN6).build()
+app_bot = ApplicationBuilder().token(TOKEN6).post_init(post_init).build()
 
 app_bot.add_handler(CommandHandler("start", start))
 app_bot.add_handler(ChatJoinRequestHandler(on_join_request))
@@ -138,4 +150,7 @@ if __name__ == "__main__":
     logging.info("🚀 Lancement du bot2 en mode POLLING (Render Background Worker)")
     # Python 3.14 ne crée plus de boucle d'événements automatiquement
     asyncio.set_event_loop(asyncio.new_event_loop())
-    app_bot.run_polling(drop_pending_updates=True)
+    app_bot.run_polling(
+        allowed_updates=Update.ALL_TYPES,
+        drop_pending_updates=False,
+    )
